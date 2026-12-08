@@ -16,6 +16,7 @@ our simple use case.
 
 * **Slack Integration**: When a call comes in, a message is posted to your Slack channel with an "I'll take it" button
 * **Interactive Call Handling**: Team members click the button to answer the call, and the system connects them to the caller
+* **Transfer to Studio**: Incoming calls also have a "Transfer to studio" button. Clicking it takes the caller off hold and forwards them to the studio line (`STUDIO_NUMBER`, default +19709388145), showing the caller's own number as caller ID. If the studio does not answer, the caller goes to voicemail.
 * **Voicemail System**: If no one responds within 3 minutes, the call is automatically redirected to voicemail
 * **Voicemail Delivery**: Recorded voicemails are posted to Slack with a link to the recording and transcription
 * **Inbound Texts**: Incoming SMS/MMS are posted to Slack with a "Reply" button that opens a modal for replying to the sender directly from Slack
@@ -107,6 +108,7 @@ needed when using the mount above.
 * `SLACK_SIGNING_SECRET` - Slack app signing secret for verifying requests; required for the `/phone` slash command
 * `SLACK_CHANNEL_ID` - Slack channel ID where call notifications will be posted
 * `TEXT_THREAD_WINDOW_MINUTES` - optional; look-back window in minutes for grouping consecutive texts from the same number into one Slack thread (default 15)
+* `STUDIO_NUMBER` - optional; number the "Transfer to studio" button forwards calls to (default `+19709388145`)
 * `HOST` - your application's public hostname (e.g., phone.example.com)
 * `DB_PATH` - path to the SQLite caller-directory database (default `./data/directory.db`); point this inside a persistent mount on Dokku
 
