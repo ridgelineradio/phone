@@ -35,6 +35,8 @@ const ALERT_SMS_TO = process.env.ALERT_SMS_TO;
 const SLACK_BOT_TOKEN = process.env.SLACK_BOT_TOKEN;
 const SLACK_SIGNING_SECRET = process.env.SLACK_SIGNING_SECRET;
 const SLACK_CHANNEL_ID = process.env.SLACK_CHANNEL_ID;
+// Where the "Transfer to studio" button forwards a waiting caller.
+const STUDIO_NUMBER = process.env.STUDIO_NUMBER || "+19709388145";
 
 const app = express();
 app.use(
@@ -232,6 +234,15 @@ app.post("/voice", async (req, res) => {
               },
               style: "primary",
               action_id: "take_call",
+              value: callSid,
+            },
+            {
+              type: "button",
+              text: {
+                type: "plain_text",
+                text: "Transfer to studio",
+              },
+              action_id: "transfer_studio",
               value: callSid,
             },
             nameButton(from),
@@ -536,6 +547,92 @@ app.post("/slack/interactive", async (req, res) => {
       console.error(`Failed to connect calls: ${err.message}`);
     }
   }
+
+  if (action.action_id === "transfer_studio") {
+    const callSid = action.value;
+    const userId = payload.user.id;
+
+    const callState = pendingCalls.get(callSid);
+    if (!callState) {
+      console.log(`Call ${callSid} no longer pending`);
+      return;
+    }
+
+    // The caller is leaving the hold queue, so nobody else can take it and
+    // it must not fall through to voicemail on the hold timer.
+    clearTimeout(callState.timeoutId);
+    pendingCalls.delete(callSid);
+
+    const host = process.env.HOST || callState.host;
+
+    // Forward the caller straight to the studio line. The caller's own
+    // number is passed through as caller ID so the studio sees who it is.
+    // If the studio does not pick up, /transfer-status sends them to voicemail.
+    try {
+      const params = new URLSearchParams({ callSid, user: userId });
+      const twiml = new VoiceResponse();
+      twiml.say("Transferring you to the studio.");
+      twiml.dial(
+        {
+          callerId: callState.from,
+          action: `https://${host}/transfer-status?${params}`,
+        },
+        STUDIO_NUMBER,
+      );
+      await client.calls(callSid).update({ twiml: twiml.toString() });
+      console.log(`Transferred ${callState.from} to the studio`);
+    } catch (err) {
+      console.error(`Failed to transfer call to studio: ${err.message}`);
+      try {
+        await slack.chat.postMessage({
+          channel: SLACK_CHANNEL_ID,
+          thread_ts: callState.slackTs,
+          text: `:warning: Could not transfer the call to the studio: ${err.message}`,
+        });
+      } catch (_) {}
+      return;
+    }
+
+    try {
+      await slack.chat.update({
+        channel: SLACK_CHANNEL_ID,
+        ts: callState.slackTs,
+        text: `Call from ${displayCaller(callState.from)} - transferred to the studio`,
+        blocks: [
+          {
+            type: "section",
+            text: {
+              type: "mrkdwn",
+              text: `*Call from ${displayCaller(callState.from)}*\n:studio_microphone: <@${userId}> transferred the call to the studio`,
+            },
+          },
+          ...nameActionBlocks(callState.from, "call_actions"),
+        ],
+      });
+    } catch (err) {
+      console.error("Failed to update Slack message:", err.message);
+    }
+  }
+});
+
+// <Dial> action callback for a studio transfer. If the studio did not answer,
+// send the caller to voicemail instead of hanging up on them.
+app.post("/transfer-status", (req, res) => {
+  const status = req.body.DialCallStatus;
+  const { callSid } = req.query;
+  const host = process.env.HOST || req.headers.host;
+
+  console.log(`Studio transfer for ${callSid} ended: ${status}`);
+
+  const twiml = new VoiceResponse();
+  if (status === "completed") {
+    twiml.hangup();
+  } else {
+    twiml.redirect(`https://${host}/voicemail?callSid=${callSid}`);
+  }
+
+  res.type("text/xml");
+  res.send(twiml.toString());
 });
 
 const PHONE_USAGE = [
